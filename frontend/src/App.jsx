@@ -4,13 +4,12 @@ import {
   BookOpen,
   CalendarClock,
   ClipboardCheck,
-  ShieldCheck,
-  ShieldX,
   Wifi,
   WifiOff,
 } from 'lucide-react';
 import { apiRequest, setSimulatedOffline } from './services/apiClient.js';
 import { OfflineIndexedDBStore } from './store/OfflineIndexedDBStore.js';
+import { FloatingSelect } from './components/MaterialInputs.jsx';
 import KnowledgeHub from './components/KnowledgeHub.jsx';
 import SpecialistBooking from './components/SpecialistBooking.jsx';
 import FieldInspection from './components/FieldInspection.jsx';
@@ -20,7 +19,7 @@ const TABS = [
   { id: 'knowledge', label: 'Knowledge', icon: BookOpen },
   { id: 'scheduler', label: 'Scheduler', icon: CalendarClock },
   { id: 'field', label: 'Field Sync', icon: ClipboardCheck },
-  { id: 'kpis', label: 'KPIs & Feeds', icon: BarChart3 },
+  { id: 'kpis', label: 'Telemetry', icon: BarChart3 },
 ];
 
 export default function App() {
@@ -68,9 +67,7 @@ export default function App() {
     setIsOffline(next);
     setSimulatedOffline(next);
     notify(
-      next
-        ? 'Offline Field Mode ENABLED — reads/writes routed to IndexedDB.'
-        : 'Back Online — ready to sync queued records.',
+      next ? 'Offline mode active — using IndexedDB.' : 'Online — ready to sync.',
       next ? 'warning' : 'success'
     );
   };
@@ -98,110 +95,84 @@ export default function App() {
   );
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 pb-24">
-      {/* Top Context & Governance Bar */}
-      <header className="sticky top-0 z-40 bg-slate-900/95 backdrop-blur border-b border-slate-800">
-        <div className="max-w-2xl mx-auto px-3 py-2.5 space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <div className="w-7 h-7 rounded-lg bg-indigo-600 flex items-center justify-center font-bold text-xs text-white">
+    <div className="min-h-screen bg-zinc-50 text-zinc-950 pb-24">
+      {/* Minimal Monochrome Header */}
+      <header className="sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-zinc-200">
+        <div className="max-w-2xl mx-auto px-4 py-3 space-y-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2.5">
+              <div className="w-7 h-7 rounded-md bg-zinc-950 flex items-center justify-center font-bold text-xs text-white tracking-tight">
                 AN
               </div>
-              <div>
-                <h1 className="text-sm font-bold text-white leading-tight">Asterion Nexus</h1>
-                <p className="text-[10px] text-slate-400">Mobile Governance &amp; Field Sync</p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2">
-              {pendingCount > 0 && (
-                <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-indigo-950 text-indigo-300 border border-indigo-700/60">
-                  Queue: {pendingCount}
-                </span>
-              )}
-              <button
-                onClick={toggleOffline}
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border transition ${
-                  isOffline
-                    ? 'bg-amber-950 text-amber-300 border-amber-600/70'
-                    : 'bg-emerald-950/70 text-emerald-300 border-emerald-700/60'
+              <span className="text-sm font-semibold tracking-tight text-zinc-950">
+                Asterion Nexus
+              </span>
+              <span
+                className={`text-[11px] font-medium px-2 py-0.5 rounded-full ${
+                  clientCleared
+                    ? 'bg-zinc-100 text-zinc-700'
+                    : 'bg-red-50 text-red-700 border border-red-200'
                 }`}
               >
-                {isOffline ? <WifiOff className="w-3.5 h-3.5" /> : <Wifi className="w-3.5 h-3.5" />}
-                {isOffline ? 'Offline Field Mode' : 'Online'}
-              </button>
+                {clientCleared ? 'Cleared' : 'Blocked'}
+              </span>
             </div>
+
+            <button
+              onClick={toggleOffline}
+              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border transition ${
+                isOffline
+                  ? 'bg-red-600 text-white border-red-600'
+                  : 'bg-white text-zinc-700 border-zinc-300 hover:border-zinc-400'
+              }`}
+            >
+              {isOffline ? <WifiOff className="w-3.5 h-3.5" /> : <Wifi className="w-3.5 h-3.5" />}
+              {isOffline ? 'Offline' : 'Online'}
+            </button>
           </div>
 
-          {/* Role / User Switcher & ProjectContext Selector */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <div className="bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5">
-              <div className="flex items-center justify-between text-[10px] text-slate-400 mb-0.5">
-                <span>Active Identity (BR1)</span>
-                {activeUser && (
-                  <span className="font-mono text-indigo-400">
-                    {activeUser.globalUserId} [{(activeUser.legacyIds || []).join(', ')}]
-                  </span>
-                )}
-              </div>
-              <select
-                value={selectedUserId}
-                onChange={(e) => setSelectedUserId(e.target.value)}
-                className="w-full bg-transparent text-xs font-medium text-white focus:outline-none"
-              >
-                {bootstrap.users.slice(0, 13).map((u) => (
-                  <option key={u.globalUserId} value={u.globalUserId} className="bg-slate-900">
-                    {u.fullName} — {u.role}
-                  </option>
-                ))}
-              </select>
-            </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+            <FloatingSelect
+              id="ctx-user"
+              label={
+                activeUser
+                  ? `Identity · ${activeUser.globalUserId} (${(activeUser.legacyIds || []).join(', ')})`
+                  : 'Identity'
+              }
+              value={selectedUserId}
+              onChange={(e) => setSelectedUserId(e.target.value)}
+            >
+              {bootstrap.users.slice(0, 13).map((u) => (
+                <option key={u.globalUserId} value={u.globalUserId}>
+                  {u.fullName} — {u.role}
+                </option>
+              ))}
+            </FloatingSelect>
 
-            <div className="bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5">
-              <div className="flex items-center justify-between text-[10px] text-slate-400 mb-0.5">
-                <span>ProjectContext (BR2)</span>
-                <span
-                  className={`inline-flex items-center gap-1 font-semibold ${
-                    clientCleared ? 'text-emerald-400' : 'text-rose-400'
-                  }`}
-                >
-                  {clientCleared ? (
-                    <>
-                      <ShieldCheck className="w-3 h-3" /> Cleared
-                    </>
-                  ) : (
-                    <>
-                      <ShieldX className="w-3 h-3" /> Blocked
-                    </>
-                  )}
-                </span>
-              </div>
-              <select
-                value={selectedProjectId}
-                onChange={(e) => setSelectedProjectId(e.target.value)}
-                className="w-full bg-transparent text-xs font-medium text-white focus:outline-none"
-              >
-                {bootstrap.projects.map((p) => (
-                  <option key={p.projectId} value={p.projectId} className="bg-slate-900">
-                    {p.projectId} — {p.title}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <FloatingSelect
+              id="ctx-project"
+              label="Project Context"
+              value={selectedProjectId}
+              onChange={(e) => setSelectedProjectId(e.target.value)}
+            >
+              {bootstrap.projects.map((p) => (
+                <option key={p.projectId} value={p.projectId}>
+                  {p.projectId} — {p.title}
+                </option>
+              ))}
+            </FloatingSelect>
           </div>
         </div>
       </header>
 
-      {/* Toast Notification */}
+      {/* Minimal Toast */}
       {toast && (
-        <div className="max-w-2xl mx-auto px-3 pt-3">
+        <div className="max-w-2xl mx-auto px-4 pt-3">
           <div
-            className={`rounded-xl px-3 py-2 text-xs font-medium border ${
-              toast.type === 'success'
-                ? 'bg-emerald-950/80 border-emerald-700 text-emerald-200'
-                : toast.type === 'warning'
-                ? 'bg-amber-950/80 border-amber-700 text-amber-200'
-                : 'bg-indigo-950/80 border-indigo-700 text-indigo-200'
+            className={`rounded-lg px-3.5 py-2 text-xs font-medium border ${
+              toast.type === 'warning'
+                ? 'bg-red-50 border-red-200 text-red-800'
+                : 'bg-zinc-900 border-zinc-900 text-white'
             }`}
           >
             {toast.message}
@@ -210,7 +181,7 @@ export default function App() {
       )}
 
       {/* Main Content */}
-      <main className="max-w-2xl mx-auto px-3 py-4">
+      <main className="max-w-2xl mx-auto px-4 py-5">
         {activeTab === 'knowledge' && (
           <KnowledgeHub
             context={context}
@@ -241,8 +212,8 @@ export default function App() {
         )}
       </main>
 
-      {/* Mobile Bottom Navigation Bar */}
-      <nav className="fixed bottom-0 inset-x-0 z-40 bg-slate-900/95 backdrop-blur border-t border-slate-800">
+      {/* Minimal Monochrome Bottom Navigation */}
+      <nav className="fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur border-t border-zinc-200">
         <div className="max-w-2xl mx-auto grid grid-cols-4">
           {TABS.map((tab) => {
             const Icon = tab.icon;
@@ -252,13 +223,13 @@ export default function App() {
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id)}
                 className={`relative flex flex-col items-center justify-center py-2.5 text-[11px] font-medium transition ${
-                  active ? 'text-indigo-400' : 'text-slate-400 hover:text-slate-200'
+                  active ? 'text-red-600' : 'text-zinc-500 hover:text-zinc-900'
                 }`}
               >
-                <Icon className="w-5 h-5 mb-0.5" />
+                <Icon className="w-5 h-5 mb-0.5 stroke-[1.75]" />
                 <span>{tab.label}</span>
                 {tab.id === 'field' && pendingCount > 0 && (
-                  <span className="absolute top-1.5 right-6 w-4 h-4 rounded-full bg-indigo-600 text-[10px] text-white flex items-center justify-center">
+                  <span className="absolute top-1.5 right-6 w-4 h-4 rounded-full bg-red-600 text-[10px] text-white flex items-center justify-center">
                     {pendingCount}
                   </span>
                 )}

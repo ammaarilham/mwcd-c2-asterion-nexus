@@ -2,17 +2,16 @@ import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
-  ClipboardCheck,
   FileText,
   Lock,
   PenTool,
   RefreshCw,
   ShieldAlert,
   UploadCloud,
-  WifiOff,
 } from 'lucide-react';
 import { apiRequest } from '../services/apiClient.js';
 import { OfflineIndexedDBStore } from '../store/OfflineIndexedDBStore.js';
+import { FloatingInput, FloatingSelect, FloatingTextarea } from './MaterialInputs.jsx';
 
 export default function FieldInspection({ context, isOffline, onNotify, onQueueChange }) {
   const [cachedSnapshots, setCachedSnapshots] = useState([]);
@@ -21,7 +20,6 @@ export default function FieldInspection({ context, isOffline, onNotify, onQueueC
   const [inspections, setInspections] = useState([]);
   const [errorBanner, setErrorBanner] = useState(null);
 
-  // Form state
   const [selectedVersionId, setSelectedVersionId] = useState('');
   const [findings, setFindings] = useState(
     'Monopile MP-12 circumferential weld UT scan completed: zero planar defects above 2mm DAC.'
@@ -32,13 +30,9 @@ export default function FieldInspection({ context, isOffline, onNotify, onQueueC
     'Tidal current exceeded 2.5 knots; temporary 48h window extension granted.'
   );
   const [excSupervisorId, setExcSupervisorId] = useState('USR-009');
-  const [simulateSuspendedCheck, setSimulateSuspendedCheck] = useState(true);
 
-  // Amendment modal
   const [amendInspId, setAmendInspId] = useState(null);
   const [amendNotes, setAmendNotes] = useState('');
-
-  // Audit Report modal
   const [auditReport, setAuditReport] = useState(null);
 
   const loadLocalStores = async () => {
@@ -71,8 +65,7 @@ export default function FieldInspection({ context, isOffline, onNotify, onQueueC
   }, [context.globalUserId, context.projectId, context.clientCleared, isOffline]);
 
   const generateSignatureHash = () => {
-    const hash = `CLI-SIG-${context.projectId}-${Date.now().toString(36).toUpperCase()}`;
-    setClientSigHash(hash);
+    setClientSigHash(`CLI-SIG-${context.projectId}-${Date.now().toString(36).toUpperCase()}`);
   };
 
   const handleCaptureInspection = async (e) => {
@@ -82,7 +75,7 @@ export default function FieldInspection({ context, isOffline, onNotify, onQueueC
     if (!selectedVersionId) {
       setErrorBanner({
         code: 'NO_CACHED_VERSION',
-        message: 'Cache a ProcedureVersion in Knowledge Hub first to inspect offline.',
+        message: 'Cache a ProcedureVersion in Knowledge Hub first.',
       });
       return;
     }
@@ -93,7 +86,7 @@ export default function FieldInspection({ context, isOffline, onNotify, onQueueC
       engineerId: context.globalUserId,
       findings,
       clientSignatureHash: clientSigHash,
-      simulateSuspendedCheck,
+      simulateSuspendedCheck: true,
       exception: includeException
         ? {
             supervisorId: excSupervisorId,
@@ -106,15 +99,11 @@ export default function FieldInspection({ context, isOffline, onNotify, onQueueC
     if (isOffline) {
       await OfflineIndexedDBStore.enqueueInspection(payload);
       await loadLocalStores();
-      onNotify(
-        `Offline Capture: Queued inspection (${payload.idempotencyKey.slice(0, 8)}...) in IndexedDB.`,
-        'info'
-      );
+      onNotify(`Queued offline (${payload.idempotencyKey.slice(0, 8)}…).`, 'info');
       setClientSigHash('');
       return;
     }
 
-    // Online direct sync
     try {
       const res = await apiRequest('/field-sync/sync', {
         method: 'POST',
@@ -122,7 +111,7 @@ export default function FieldInspection({ context, isOffline, onNotify, onQueueC
         body: payload,
       });
       setLastSyncedPayload(payload);
-      onNotify(`BR9 Sync: ${res.status} (${res.receipt?.inspectionId}).`, 'success');
+      onNotify(`Synced: ${res.status} (${res.receipt?.inspectionId}).`, 'success');
       setClientSigHash('');
       fetchInspections();
     } catch (err) {
@@ -133,10 +122,7 @@ export default function FieldInspection({ context, isOffline, onNotify, onQueueC
   const handleSyncQueue = async () => {
     setErrorBanner(null);
     const queue = await OfflineIndexedDBStore.getPendingQueue();
-    if (queue.length === 0) {
-      onNotify('Sync queue is empty.', 'info');
-      return;
-    }
+    if (queue.length === 0) return;
 
     for (const item of queue) {
       try {
@@ -147,7 +133,7 @@ export default function FieldInspection({ context, isOffline, onNotify, onQueueC
         });
         await OfflineIndexedDBStore.markSynced(item.idempotencyKey);
         setLastSyncedPayload(item);
-        onNotify(`Synced ${item.idempotencyKey.slice(0, 8)}... → ${res.status}`, 'success');
+        onNotify(`Synced ${item.idempotencyKey.slice(0, 8)}… → ${res.status}`, 'success');
       } catch (err) {
         setErrorBanner({ code: err.code, message: err.message });
         break;
@@ -158,10 +144,7 @@ export default function FieldInspection({ context, isOffline, onNotify, onQueueC
   };
 
   const handleSimulateDuplicateRetry = async () => {
-    if (!lastSyncedPayload) {
-      onNotify('Sync at least one record first to test duplicate UUID retry.', 'warning');
-      return;
-    }
+    if (!lastSyncedPayload) return;
     setErrorBanner(null);
     try {
       const res = await apiRequest('/field-sync/sync', {
@@ -170,7 +153,7 @@ export default function FieldInspection({ context, isOffline, onNotify, onQueueC
         body: lastSyncedPayload,
       });
       onNotify(
-        `BR9 Idempotency Verified: Server returned ${res.status} for duplicate key ${lastSyncedPayload.idempotencyKey.slice(0, 8)}...`,
+        `Idempotency: ${res.status} (${lastSyncedPayload.idempotencyKey.slice(0, 8)}…)`,
         'success'
       );
     } catch (err) {
@@ -187,7 +170,7 @@ export default function FieldInspection({ context, isOffline, onNotify, onQueueC
         context,
         body: { notes: amendNotes },
       });
-      onNotify(`BR9: Appended ConsolidatedAmendment to ${amendInspId}.`, 'success');
+      onNotify(`Appended ConsolidatedAmendment to ${amendInspId}.`, 'success');
       setAmendInspId(null);
       setAmendNotes('');
       fetchInspections();
@@ -210,315 +193,289 @@ export default function FieldInspection({ context, isOffline, onNotify, onQueueC
 
   return (
     <div className="space-y-4">
-      <div>
-        <h2 className="text-base font-semibold text-white flex items-center gap-2">
-          <ClipboardCheck className="w-4 h-4 text-indigo-400" />
-          Field Inspection &amp; Offline Sync (UC09–UC11)
-        </h2>
-        <p className="text-xs text-slate-400">
-          Offline IndexedDB capture, idempotent sync, dual-record reconciliation &amp; audit evidence
-        </p>
-      </div>
-
       {errorBanner && (
-        <div className="bg-rose-950/70 border border-rose-500/60 rounded-xl p-3 flex items-start gap-2.5">
-          <ShieldAlert className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
+        <div className="bg-red-50 border border-red-200 rounded-lg p-3 flex items-start gap-2.5">
+          <ShieldAlert className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
           <div className="text-xs">
-            <div className="font-semibold text-rose-300">{errorBanner.code}</div>
-            <div className="text-rose-200 mt-0.5">{errorBanner.message}</div>
+            <div className="font-semibold text-red-900">{errorBanner.code}</div>
+            <div className="text-red-700 mt-0.5">{errorBanner.message}</div>
           </div>
         </div>
       )}
 
-      {/* Pending Offline Sync Queue Banner */}
-      <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 text-xs">
-          <WifiOff className={`w-4 h-4 ${isOffline ? 'text-amber-400' : 'text-slate-400'}`} />
-          <span className="text-slate-200 font-medium">
-            Offline Queue: <span className="text-indigo-400 font-mono">{pendingQueue.length}</span> pending
+      {/* Sync Queue Bar */}
+      {(pendingQueue.length > 0 || lastSyncedPayload) && (
+        <div className="bg-white border border-zinc-200 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs text-zinc-600">
+            Offline Queue: <strong className="font-mono text-zinc-950">{pendingQueue.length}</strong>
           </span>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={handleSyncQueue}
+              disabled={isOffline || pendingQueue.length === 0}
+              className="flex items-center gap-1.5 px-3 py-1.5 bg-red-600 disabled:bg-zinc-200 disabled:text-zinc-400 hover:bg-red-700 text-white rounded-lg text-xs font-medium transition"
+            >
+              <UploadCloud className="w-3.5 h-3.5" />
+              Sync Now
+            </button>
+            {lastSyncedPayload && (
+              <button
+                onClick={handleSimulateDuplicateRetry}
+                disabled={isOffline}
+                className="flex items-center gap-1.5 px-3 py-1.5 border border-zinc-300 hover:border-zinc-900 text-zinc-800 rounded-lg text-xs font-medium transition"
+              >
+                <RefreshCw className="w-3.5 h-3.5 text-red-600" />
+                Retry Duplicate
+              </button>
+            )}
+          </div>
         </div>
-        <div className="flex items-center gap-2">
-          <button
-            onClick={handleSyncQueue}
-            disabled={isOffline || pendingQueue.length === 0}
-            className="flex items-center gap-1 px-2.5 py-1.5 bg-indigo-600 disabled:bg-slate-800 disabled:text-slate-500 hover:bg-indigo-500 text-white rounded-lg text-xs font-medium"
-          >
-            <UploadCloud className="w-3.5 h-3.5" />
-            Sync Now
-          </button>
-          <button
-            onClick={handleSimulateDuplicateRetry}
-            disabled={isOffline || !lastSyncedPayload}
-            className="flex items-center gap-1 px-2.5 py-1.5 bg-slate-800 disabled:text-slate-600 hover:bg-slate-700 border border-slate-700 text-amber-300 rounded-lg text-xs font-medium"
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-            Simulate Duplicate Retry
-          </button>
-        </div>
-      </div>
+      )}
 
-      {/* Offline Field Capture Form */}
+      {/* Field Capture Form */}
       <form
         onSubmit={handleCaptureInspection}
-        className="bg-slate-900/90 border border-slate-800 rounded-xl p-3.5 space-y-3"
+        className="bg-white border border-zinc-200 rounded-xl p-4 space-y-3.5"
       >
-        <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-          Capture Field Inspection (Works Offline)
-        </h3>
+        <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-500">
+          Field Inspection Capture
+        </h2>
 
-        <div>
-          <label className="block text-[11px] text-slate-400 mb-1">
-            Cached ProcedureVersion Baseline ({cachedSnapshots.length} available offline)
-          </label>
-          <select
-            value={selectedVersionId}
-            onChange={(e) => setSelectedVersionId(e.target.value)}
-            className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white"
-          >
-            <option value="">-- Select cached version --</option>
-            {cachedSnapshots.map((s) => (
-              <option key={s.versionId} value={s.versionId}>
-                {s.versionId} — {s.procedureTitle || s.procedureId} (v{s.versionNumber})
-              </option>
-            ))}
-          </select>
-        </div>
+        <FloatingSelect
+          id="insp-ver"
+          label={`Cached Baseline (${cachedSnapshots.length} offline)`}
+          value={selectedVersionId}
+          onChange={(e) => setSelectedVersionId(e.target.value)}
+        >
+          <option value="">Select cached version</option>
+          {cachedSnapshots.map((s) => (
+            <option key={s.versionId} value={s.versionId}>
+              {s.versionId} — {s.procedureTitle || s.procedureId} (v{s.versionNumber})
+            </option>
+          ))}
+        </FloatingSelect>
 
-        <div>
-          <label className="block text-[11px] text-slate-400 mb-1">Field Findings</label>
-          <textarea
-            rows={2}
-            value={findings}
-            onChange={(e) => setFindings(e.target.value)}
-            required
-            className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white"
-          />
-        </div>
+        <FloatingTextarea
+          id="insp-findings"
+          label="Field Observations"
+          rows={2}
+          value={findings}
+          onChange={(e) => setFindings(e.target.value)}
+          required
+        />
 
-        {/* Optional Supervisor Field Exception (UC10) */}
-        <div className="bg-slate-950/70 border border-slate-800 rounded-lg p-2.5 space-y-2">
-          <label className="flex items-center gap-2 text-xs text-amber-300 cursor-pointer">
+        <div className="space-y-2.5">
+          <label className="flex items-center gap-2 text-xs text-zinc-700 cursor-pointer">
             <input
               type="checkbox"
               checked={includeException}
               onChange={(e) => setIncludeException(e.target.checked)}
+              className="accent-red-600"
             />
-            Attach Supervisor Temporary Field Exception (UC10)
+            Supervisor Field Exception
           </label>
           {includeException && (
-            <div className="space-y-1.5 pt-1">
-              <input
-                type="text"
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <FloatingInput
+                id="exc-sup"
+                label="Supervisor ID"
                 value={excSupervisorId}
                 onChange={(e) => setExcSupervisorId(e.target.value)}
-                placeholder="Supervisor ID (e.g. USR-009)"
-                className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-xs text-white"
               />
-              <input
-                type="text"
+              <FloatingInput
+                id="exc-rat"
+                label="Exception Rationale"
                 value={excRationale}
                 onChange={(e) => setExcRationale(e.target.value)}
-                placeholder="Exception rationale..."
-                className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-xs text-white"
+                className="sm:col-span-2"
               />
             </div>
           )}
         </div>
 
-        {/* Client Signature Hash */}
-        <div>
-          <label className="block text-[11px] text-slate-400 mb-1">
-            Client Representative Digital Signature Hash (BR9)
-          </label>
-          <div className="flex gap-2">
-            <input
-              type="text"
-              value={clientSigHash}
-              onChange={(e) => setClientSigHash(e.target.value)}
-              placeholder="Click Sign to generate client signature hash..."
-              className="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono text-emerald-300"
-            />
-            <button
-              type="button"
-              onClick={generateSignatureHash}
-              className="flex items-center gap-1 px-3 py-2 bg-emerald-700/30 hover:bg-emerald-700/50 border border-emerald-600/50 text-emerald-200 rounded-lg text-xs font-medium"
-            >
-              <PenTool className="w-3.5 h-3.5" />
-              Client Sign
-            </button>
-          </div>
+        <div className="flex gap-2">
+          <FloatingInput
+            id="insp-sig"
+            label="Client Signature Hash"
+            value={clientSigHash}
+            onChange={(e) => setClientSigHash(e.target.value)}
+            className="flex-1 font-mono"
+          />
+          <button
+            type="button"
+            onClick={generateSignatureHash}
+            className="flex items-center gap-1.5 px-3.5 border border-zinc-300 hover:border-zinc-900 text-zinc-900 rounded-lg text-xs font-medium transition"
+          >
+            <PenTool className="w-3.5 h-3.5 text-red-600" />
+            Sign
+          </button>
         </div>
 
         <button
           type="submit"
-          className="w-full py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-lg transition"
+          className="w-full py-2.5 bg-red-600 hover:bg-red-700 text-white text-xs font-semibold rounded-lg transition"
         >
-          {isOffline ? 'Save to Offline IndexedDB Queue' : 'Submit & Sync Inspection'}
+          {isOffline ? 'Queue Offline' : 'Submit & Sync'}
         </button>
       </form>
 
-      {/* Committed Inspection Records */}
+      {/* Committed Records */}
       <div className="space-y-2.5">
-        <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-          Committed ClientSignedRecords ({inspections.length})
-        </h3>
         {inspections.map((insp) => (
           <div
             key={insp.inspectionId}
-            className="bg-slate-900/90 border border-slate-800 rounded-xl p-3 space-y-2"
+            className="bg-white border border-zinc-200 rounded-xl p-3.5 space-y-2"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <span className="text-xs font-mono font-semibold text-indigo-400">
+                <span className="text-xs font-mono font-semibold text-zinc-950">
                   {insp.inspectionId}
                 </span>
-                <span className="text-[11px] text-slate-400">{insp.versionId}</span>
+                <span className="text-[11px] text-zinc-400">{insp.versionId}</span>
               </div>
               <div className="flex items-center gap-1.5">
                 {insp.complianceAlert && (
-                  <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-rose-950 text-rose-300 border border-rose-700/60">
+                  <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-red-600 text-white font-medium">
                     <AlertTriangle className="w-3 h-3" />
-                    BR9 Compliance Alert
+                    Compliance Alert
                   </span>
                 )}
-                <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-emerald-950 text-emerald-300 border border-emerald-700/50">
+                <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-zinc-100 text-zinc-700 font-medium">
                   <Lock className="w-3 h-3" />
                   Immutable
                 </span>
               </div>
             </div>
 
-            <p className="text-xs text-slate-200">{insp.findings}</p>
-            <div className="text-[10px] font-mono text-slate-500">
-              UUID: {insp.idempotencyKey} · Sig: {insp.clientSignatureHash}
+            <p className="text-xs text-zinc-700 leading-relaxed">{insp.findings}</p>
+            <div className="text-[10px] font-mono text-zinc-400">
+              {insp.idempotencyKey} · {insp.clientSignatureHash}
             </div>
 
-            {/* Exceptions & Amendments */}
             {(insp.exceptions || []).map((ex) => (
               <div
                 key={ex.exceptionId}
-                className="bg-amber-950/30 border border-amber-800/50 rounded-md p-2 text-[11px] text-amber-200"
+                className="bg-zinc-50 border-l-2 border-red-600 px-2.5 py-1.5 text-[11px] text-zinc-700"
               >
-                <span className="font-semibold">FieldException ({ex.supervisorId}):</span> {ex.rationale}
+                <strong>Exception ({ex.supervisorId}):</strong> {ex.rationale}
               </div>
             ))}
             {(insp.amendments || []).map((am) => (
               <div
                 key={am.amendmentId}
-                className="bg-indigo-950/30 border border-indigo-800/50 rounded-md p-2 text-[11px] text-indigo-200"
+                className="bg-zinc-50 border-l-2 border-zinc-900 px-2.5 py-1.5 text-[11px] text-zinc-700"
               >
-                <span className="font-semibold">Amendment ({am.authorUserId}):</span> {am.revisedFindings}
+                <strong>Amendment ({am.authorUserId}):</strong> {am.revisedFindings}
               </div>
             ))}
 
             <div className="flex flex-wrap gap-2 pt-1">
               <button
                 onClick={() => setAmendInspId(insp.inspectionId)}
-                className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg text-[11px] text-slate-200"
+                className="px-2.5 py-1 border border-zinc-300 hover:border-zinc-900 rounded-lg text-[11px] font-medium text-zinc-800 transition"
               >
-                + Attach Amendment (BR9)
+                + Amendment
               </button>
               <button
                 onClick={() => handleViewAuditReport(insp.inspectionId)}
-                className="flex items-center gap-1 px-2.5 py-1 bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/50 rounded-lg text-[11px] text-indigo-200"
+                className="flex items-center gap-1 px-2.5 py-1 border border-zinc-300 hover:border-zinc-900 rounded-lg text-[11px] font-medium text-zinc-800 transition"
               >
-                <FileText className="w-3 h-3" />
-                Audit Evidence Report (UC11)
+                <FileText className="w-3 h-3 text-red-600" />
+                Audit Report
               </button>
             </div>
           </div>
         ))}
       </div>
 
-      {/* Attach Amendment Modal */}
+      {/* Amendment Modal */}
       {amendInspId && (
-        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-zinc-950/40 backdrop-blur-xs flex items-center justify-center p-4">
           <form
             onSubmit={handleAttachAmendment}
-            className="bg-slate-900 border border-slate-700 rounded-2xl p-4 w-full max-w-md space-y-3"
+            className="bg-white border border-zinc-200 rounded-xl p-5 w-full max-w-md space-y-4 shadow-xl"
           >
-            <h3 className="text-sm font-semibold text-white">
-              Attach ConsolidatedAmendment (BR9)
-            </h3>
-            <p className="text-xs text-slate-400">
-              Original signed findings remain immutable; amendment is appended as a linked record.
-            </p>
-            <textarea
+            <div>
+              <h3 className="text-sm font-semibold text-zinc-950">Attach Consolidated Amendment</h3>
+              <p className="text-xs text-zinc-500 mt-0.5">Signed findings remain immutable.</p>
+            </div>
+            <FloatingTextarea
+              id="amd-notes"
+              label="Amendment Notes"
               rows={3}
               value={amendNotes}
               onChange={(e) => setAmendNotes(e.target.value)}
               required
-              placeholder="Enter office engineering review notes..."
-              className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white"
             />
             <div className="flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setAmendInspId(null)}
-                className="px-3 py-1.5 text-xs text-slate-300 bg-slate-800 rounded-lg"
+                className="px-3.5 py-2 text-xs font-medium text-zinc-600 hover:text-zinc-900"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="px-3 py-1.5 text-xs font-medium text-white bg-indigo-600 rounded-lg"
+                className="px-4 py-2 text-xs font-medium text-white bg-red-600 hover:bg-red-700 rounded-lg"
               >
-                Append Amendment
+                Append
               </button>
             </div>
           </form>
         </div>
       )}
 
-      {/* Audit Evidence Report Modal (UC11) */}
+      {/* Audit Evidence Report Modal */}
       {auditReport && (
-        <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-700 rounded-2xl p-4 w-full max-w-lg max-h-[85vh] overflow-y-auto space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                Audit Evidence Report: {auditReport.reportId}
+        <div className="fixed inset-0 z-50 bg-zinc-950/40 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-zinc-200 rounded-xl p-5 w-full max-w-lg max-h-[85vh] overflow-y-auto space-y-3 shadow-xl">
+            <div className="flex items-center justify-between border-b border-zinc-100 pb-2.5">
+              <h3 className="text-sm font-semibold text-zinc-950 flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-red-600" />
+                {auditReport.reportId}
               </h3>
               <button
                 onClick={() => setAuditReport(null)}
-                className="text-xs text-slate-400 hover:text-white"
+                className="text-xs font-medium text-zinc-500 hover:text-zinc-950"
               >
                 Close
               </button>
             </div>
 
-            <div className="text-xs bg-slate-950 rounded-lg p-2.5 border border-slate-800 space-y-1">
-              <div className="text-slate-300 font-medium">
-                Project: {auditReport.project.projectId} — {auditReport.project.title}
+            <div className="text-xs bg-zinc-50 rounded-lg p-3 border border-zinc-200 space-y-1">
+              <div className="font-medium text-zinc-900">
+                {auditReport.project.projectId} — {auditReport.project.title}
               </div>
               {auditReport.project.isRestricted && (
-                <div className="text-amber-300 text-[11px]">
-                  Restricted Project: External partner metadata redacted (UC11 Exc 2a).
+                <div className="text-red-600 text-[11px] font-medium">
+                  Restricted Project: External partner metadata redacted.
                 </div>
               )}
             </div>
 
-            <div className="text-xs bg-slate-950 rounded-lg p-2.5 border border-slate-800 space-y-1">
-              <div className="font-semibold text-indigo-300">Procedure Snapshot ({auditReport.procedureSnapshot.versionId})</div>
+            <div className="text-xs bg-zinc-50 rounded-lg p-3 border border-zinc-200 space-y-2">
+              <div className="font-semibold text-zinc-900">
+                Snapshot: {auditReport.procedureSnapshot.versionId}
+              </div>
               {auditReport.procedureSnapshot.sections.map((s) => (
-                <div key={s.sectionId} className="border-t border-slate-800 pt-1.5 mt-1.5">
+                <div key={s.sectionId} className="border-t border-zinc-200 pt-1.5">
                   <div className="flex justify-between text-[11px]">
-                    <span className="font-medium text-slate-200">{s.heading}</span>
-                    <span className={s.ipStatus === 'WITHDRAWN' ? 'text-rose-400' : 'text-emerald-400'}>
+                    <span className="font-medium text-zinc-900">{s.heading}</span>
+                    <span className={s.ipStatus === 'WITHDRAWN' ? 'text-red-600 font-semibold' : 'text-zinc-500'}>
                       {s.ipStatus}
                     </span>
                   </div>
-                  <div className="text-[11px] text-slate-400">{s.content}</div>
+                  <div className="text-[11px] text-zinc-600">{s.content}</div>
                 </div>
               ))}
             </div>
 
-            <div className="text-xs bg-slate-950 rounded-lg p-2.5 border border-slate-800 space-y-1">
-              <div className="font-semibold text-emerald-300">ClientSignedRecord (Immutable)</div>
-              <div className="text-slate-200">{auditReport.clientSignedRecord.findings}</div>
-              <div className="text-[10px] font-mono text-slate-400">
-                Sig: {auditReport.clientSignedRecord.clientSignatureHash}
+            <div className="text-xs bg-zinc-50 rounded-lg p-3 border border-zinc-200 space-y-1">
+              <div className="font-semibold text-zinc-900">ClientSignedRecord</div>
+              <div className="text-zinc-700">{auditReport.clientSignedRecord.findings}</div>
+              <div className="text-[10px] font-mono text-zinc-400">
+                {auditReport.clientSignedRecord.clientSignatureHash}
               </div>
             </div>
           </div>
