@@ -13,6 +13,15 @@ let dbInstance = null;
 /**
  * Wrapper around sql.js providing a clean API (run, get, all, exec, transaction)
  * and automatic persistence to disk.
+ *
+ * ARCHITECTURE LIMITATIONS (sql.js):
+ * - Single-process only: sql.js holds the database in process memory and exports
+ *   the full binary snapshot to disk on persist(). Running multiple server processes
+ *   or horizontal replicas against the same file will cause lost writes.
+ * - Concurrency: Within a single Node.js process, synchronous transaction(fn) calls
+ *   execute atomically without yielding to the event loop, so BEGIN/COMMIT/ROLLBACK
+ *   is safe for single-process concurrency. Multi-process production deployments must
+ *   migrate to PostgreSQL or a single-writer native SQLite (WAL) service.
  */
 class DatabaseWrapper {
   constructor(sqlJsDb, filePath) {

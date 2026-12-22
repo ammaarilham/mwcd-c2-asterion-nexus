@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { v4 as uuidv4 } from 'uuid';
 import { OrgType } from '../domain/enums.js';
 import {
@@ -6,6 +7,8 @@ import {
   InspectionRecord,
 } from '../domain/coreTypes.js';
 import { DomainError } from './EnterpriseIntegrationAdapter.js';
+
+const SERVER_AUTH_SECRET = process.env.ASTERION_AUTH_SECRET || 'asterion-nexus-dev-hmac-secret';
 
 /**
  * <<BusinessComponent>> FieldSyncMgr
@@ -18,6 +21,37 @@ export class FieldSyncMgr {
     this.identityAccess = identityAccess;
     this.knowledgeGovernance = knowledgeGovernance;
     this.enterpriseFeeds = enterpriseFeeds;
+  }
+
+  _signSupervisorAuth({ supervisorId, projectId, rationale, expiresAt }) {
+    const payload = `${supervisorId}::${projectId}::${rationale}::${expiresAt}`;
+    return crypto.createHmac('sha256', SERVER_AUTH_SECRET).update(payload).digest('hex');
+  }
+
+  /**
+   * Issues an independently authenticated Supervisor authorization token for an offline FieldException.
+   */
+  issueSupervisorAuthToken(rawSupCtx, { rationale, expiresAt }) {
+    const supCtx = this.identityAccess.validateContext(rawSupCtx);
+    this.identityAccess.requireRole(supCtx, ['Supervisor'], 'authorize a field exception');
+    if (!rationale || !rationale.trim()) {
+      throw new DomainError('FieldException requires a rationale.', 400, 'MISSING_RATIONALE');
+    }
+    const cleanRationale = rationale.trim();
+    const cleanExpiresAt = expiresAt || new Date(Date.now() + 7 * 86400000).toISOString();
+    const supervisorSignature = this._signSupervisorAuth({
+      supervisorId: supCtx.globalUserId,
+      projectId: supCtx.projectId,
+      rationale: cleanRationale,
+      expiresAt: cleanExpiresAt,
+    });
+    return {
+      supervisorId: supCtx.globalUserId,
+      projectId: supCtx.projectId,
+      rationale: cleanRationale,
+      expiresAt: cleanExpiresAt,
+      supervisorSignature,
+    };
   }
 
   _hydrateInspection(row) {
@@ -147,25 +181,72 @@ export class FieldSyncMgr {
       );
 
       // Attach optional Supervisor FieldException captured offline (UC10)
-      if (exception && exception.rationale && exception.supervisorId) {
-        const supUser = this.identityAccess.resolveGlobalUser(exception.supervisorId);
-        if (supUser.role !== 'Supervisor') {
-          throw new DomainError(
-            `RBAC Forbidden: FieldException supervisorId '${exception.supervisorId}' does not hold the Supervisor role.`,
-            403,
-            'RBAC_INVALID_SUPERVISOR'
-          );
+      if (exception && (exception.rationale || exception.supervisorId)) {
+        if (!exception.rationale || !exception.rationale.trim()) {
+          throw new DomainError('FieldException requires a rationale.', 400, 'MISSING_RATIONALE');
         }
+        const cleanRationale = exception.rationale.trim();
+        const cleanExpiresAt = exception.expiresAt || new Date(Date.now() + 7 * 86400000).toISOString();
+        let authorizedSupervisorId;
+        let verifiedSignature;
+
+        if (ctx.role === 'Supervisor' && (!exception.supervisorId || exception.supervisorId === ctx.globalUserId)) {
+          // Authenticated Supervisor is submitting directly
+          authorizedSupervisorId = ctx.globalUserId;
+          verifiedSignature = this._signSupervisorAuth({
+            supervisorId: authorizedSupervisorId,
+            projectId: ctx.projectId,
+            rationale: cleanRationale,
+            expiresAt: cleanExpiresAt,
+          });
+        } else {
+          // Non-supervisor (e.g. Field Engineer) cannot self-claim supervisor approval;
+          // must supply a valid HMAC-signed authorization from an independently authenticated Supervisor.
+          if (!exception.supervisorId || !exception.supervisorSignature) {
+            throw new DomainError(
+              'RBAC Forbidden: Embedded FieldException requires an independently authenticated Supervisor authorization signature.',
+              403,
+              'RBAC_SUPERVISOR_AUTH_REQUIRED'
+            );
+          }
+          const supCtx = this.identityAccess.validateContext({
+            projectId: ctx.projectId,
+            globalUserId: exception.supervisorId,
+          });
+          this.identityAccess.requireRole(supCtx, ['Supervisor'], 'authorize a field exception');
+
+          const expectedSig = this._signSupervisorAuth({
+            supervisorId: supCtx.globalUserId,
+            projectId: ctx.projectId,
+            rationale: cleanRationale,
+            expiresAt: cleanExpiresAt,
+          });
+          const providedBuf = Buffer.from(String(exception.supervisorSignature), 'utf8');
+          const expectedBuf = Buffer.from(expectedSig, 'utf8');
+          if (
+            providedBuf.length !== expectedBuf.length ||
+            !crypto.timingSafeEqual(providedBuf, expectedBuf)
+          ) {
+            throw new DomainError(
+              'RBAC Forbidden: Invalid or forged Supervisor authorization signature on FieldException.',
+              403,
+              'RBAC_SUPERVISOR_AUTH_REQUIRED'
+            );
+          }
+          authorizedSupervisorId = supCtx.globalUserId;
+          verifiedSignature = expectedSig;
+        }
+
         this.db.run(
           `INSERT INTO field_exceptions (exceptionId, inspectionId, supervisorId, rationale, expiresAt, supervisorSignature)
            VALUES (?, ?, ?, ?, ?, ?)`,
           [
             `EXC-${uuidv4().slice(0, 6).toUpperCase()}`,
             inspectionId,
-            supUser.globalUserId,
-            exception.rationale,
-            exception.expiresAt || new Date(Date.now() + 7 * 86400000).toISOString(),
-            exception.supervisorSignature || `SUP-SIG-${supUser.globalUserId}`,
+            authorizedSupervisorId,
+            cleanRationale,
+            cleanExpiresAt,
+            verifiedSignature,
           ]
         );
       }

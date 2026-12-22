@@ -290,4 +290,89 @@ describe('Asterion Nexus — Business Rules (BR1–BR10), RBAC & DB Integrity', 
     const row = db.get('SELECT * FROM procedure_versions WHERE versionId = ?', ['VER-BAD']);
     assert.equal(row, undefined);
   });
+
+  it('Security: Blocks supervisor identity spoofing and unauthorized context manipulation', () => {
+    const engCtx = { projectId: 'PRJ-THAMES-01', globalUserId: 'USR-001' };
+    const supCtx = { projectId: 'PRJ-THAMES-01', globalUserId: 'USR-009' };
+    const pmCtx = { projectId: 'PRJ-THAMES-01', globalUserId: 'USR-008' };
+
+    // 1. Field Engineer cannot claim supervisor approval by supplying supervisorId alone
+    assert.throws(
+      () =>
+        svc.fieldSync.syncOfflineRecord(engCtx, {
+          versionId: 'VER-100-V1',
+          idempotencyKey: '44444444-4444-4444-8444-444444444444',
+          findings: 'Attempted unauthenticated exception.',
+          clientSignatureHash: 'SIG-CLI-1',
+          exception: {
+            supervisorId: 'USR-009',
+            rationale: 'Unverified tidal override',
+          },
+        }),
+      (err) => err.statusCode === 403 && err.code === 'RBAC_SUPERVISOR_AUTH_REQUIRED'
+    );
+
+    // 2. Field Engineer cannot forge supervisorSignature
+    assert.throws(
+      () =>
+        svc.fieldSync.syncOfflineRecord(engCtx, {
+          versionId: 'VER-100-V1',
+          idempotencyKey: '55555555-5555-4555-8555-555555555555',
+          findings: 'Attempted forged signature.',
+          clientSignatureHash: 'SIG-CLI-2',
+          exception: {
+            supervisorId: 'USR-009',
+            rationale: 'Forged override',
+            supervisorSignature: 'forged-hex-signature',
+          },
+        }),
+      (err) => err.statusCode === 403 && err.code === 'RBAC_SUPERVISOR_AUTH_REQUIRED'
+    );
+
+    // 3. Non-Supervisor cannot issue a Supervisor auth token
+    assert.throws(
+      () => svc.fieldSync.issueSupervisorAuthToken(pmCtx, { rationale: 'Not a supervisor' }),
+      (err) => err.statusCode === 403 && err.code === 'RBAC_FORBIDDEN'
+    );
+
+    // 4. Independently authenticated Supervisor issues HMAC token -> Field Engineer syncs validly
+    const authToken = svc.fieldSync.issueSupervisorAuthToken(supCtx, {
+      rationale: 'Authorized 48h tidal window override',
+    });
+    const synced = svc.fieldSync.syncOfflineRecord(engCtx, {
+      versionId: 'VER-100-V1',
+      idempotencyKey: '66666666-6666-4666-8666-666666666666',
+      findings: 'Weld scan with authorized exception.',
+      clientSignatureHash: 'SIG-CLI-3',
+      exception: authToken,
+    });
+    assert.equal(synced.status, 'COMMITTED');
+    assert.equal(synced.receipt.exceptions.length, 1);
+    assert.equal(synced.receipt.exceptions[0].supervisorId, 'USR-009');
+
+    // 5. Engineer spoofing in syncOfflineRecord is blocked
+    assert.throws(
+      () =>
+        svc.fieldSync.syncOfflineRecord(engCtx, {
+          versionId: 'VER-100-V1',
+          idempotencyKey: '77777777-7777-4777-8777-777777777777',
+          engineerId: 'USR-014',
+          findings: 'Spoofed engineerId.',
+          clientSignatureHash: 'SIG-CLI-4',
+        }),
+      (err) => err.statusCode === 403 && err.code === 'BR9_ENGINEER_MISMATCH'
+    );
+
+    // 6. Supervisor spoofing in grantFieldException is blocked
+    assert.throws(
+      () =>
+        svc.fieldSync.grantFieldException(
+          supCtx,
+          synced.receipt.inspectionId,
+          'USR-001',
+          'Spoofed supervisorId'
+        ),
+      (err) => err.statusCode === 403 && err.code === 'RBAC_SUPERVISOR_MISMATCH'
+    );
+  });
 });

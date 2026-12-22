@@ -1,5 +1,12 @@
 import { Router } from 'express';
 
+/**
+ * SIMULATED AUTHENTICATION (Coursework 2 Demo):
+ * globalUserId and projectId are extracted from client-supplied headers/body/query
+ * to support the mobile UI's interactive role/identity switcher.
+ * This is NOT genuine authentication: production deployment requires verifying
+ * a signed JWT or OIDC/OAuth2 session token on the server before deriving globalUserId.
+ */
 export function extractContext(req) {
   if (req.body && req.body.context) {
     return req.body.context;

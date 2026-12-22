@@ -36,6 +36,18 @@ export function createFieldSyncRoutes(fieldSync) {
     }
   });
 
+  // UC10: Issue independently authenticated Supervisor authorization token for offline FieldException
+  router.post('/supervisor-auth', (req, res, next) => {
+    try {
+      const ctx = extractContext(req);
+      const { rationale, expiresAt } = req.body;
+      const authToken = fieldSync.issueSupervisorAuthToken(ctx, { rationale, expiresAt });
+      res.status(201).json({ authToken });
+    } catch (err) {
+      next(err);
+    }
+  });
+
   // UC10: Grant Supervisor FieldException
   router.post('/inspections/:inspectionId/exceptions', (req, res, next) => {
     try {

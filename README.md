@@ -93,6 +93,7 @@ Vite proxies `/api/*` requests to `http://localhost:5000`.
 | **IFieldSync** | `GET /api/field-sync/inspections` | List committed `InspectionRecord`s |
 | **IFieldSync** | `POST /api/field-sync/sync` | Idempotent offline sync & dual-record reconciliation (UC09, BR9) |
 | **IFieldSync** | `POST /api/field-sync/inspections/:id/amendments` | Append `ConsolidatedAmendment` without altering signed findings (BR9) |
+| **IFieldSync** | `POST /api/field-sync/supervisor-auth` | Issue HMAC-signed Supervisor authorization token for offline `FieldException` (UC10) |
 | **IFieldSync** | `POST /api/field-sync/inspections/:id/exceptions` | Grant time-bounded Supervisor `FieldException` (UC10) |
 | **IFieldSync** | `GET /api/field-sync/inspections/:id/audit-report` | Compile Audit Evidence Report with restricted-project redaction (UC11) |
 | **ITelemetryPrivacy** | `GET /api/telemetry/kpis?region=&minimumCohort=5` | Privacy-safe regional KPIs with $k \ge 5$ suppression (UC12, BR10) |
@@ -109,3 +110,10 @@ Vite proxies `/api/*` requests to `http://localhost:5000`.
 6. **BR7 & BR8 (Atomic Booking & Replacement Re-Approval):** In **Scheduler**, click *Overlap Test* or *Expiry Test* to trigger `409` rejections. Then click **Replace Specialist** on `BKG-001` → `clientApproved` resets to `false` until **Claire Sterling (`USR-010`)** clicks **Client Approve**.
 7. **BR9 (Offline Capture, Idempotent Sync & Dual-Record Reconciliation):** Click **Cache** on `VER-100-V1` in **Knowledge**, toggle **Offline** in the top bar, capture an inspection in **Field Sync** with **Sign**, toggle back **Online**, click **Sync Now**, then click **Retry Duplicate** (`DUPLICATE_IGNORED`). Click **+ Amendment** to append a `ConsolidatedAmendment` while keeping signed findings immutable.
 8. **BR10 (Privacy-Safe KPIs):** In **Telemetry**, view **EMEA (`k=7`)** for full KPIs and $\ge 70\%$ reuse attribution, then switch to **APAC (`k=3`)** to observe automatic privacy suppression.
+
+---
+
+## 5. Security & Architecture Limitations (Demo vs Production)
+
+- **Simulated Authentication:** `globalUserId` is currently read from client-supplied `x-global-user-id` / `ProjectContext` headers (`backend/routes/identityRoutes.js`) to support the interactive role/identity switcher in the coursework UI. While `IdentityAccessMgr.validateContext()` ignores client-supplied `role` and derives roles/clearances from SQLite, **genuine cryptographic authentication (e.g., signed JWT or OIDC/OAuth2 middleware) is required before any production use**.
+- **Single-Process SQLite (`sql.js`):** The backend uses `sql.js` (in-memory SQLite persisted to disk) for zero-native-build portability. It supports atomic synchronous transactions within a **single Node.js process**, but does **not** support multiple server processes or concurrent multi-node writers against the same `.sqlite` file. Production multi-instance deployments should use PostgreSQL.
