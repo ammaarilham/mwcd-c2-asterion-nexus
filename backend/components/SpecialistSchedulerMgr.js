@@ -67,6 +67,11 @@ export class SpecialistSchedulerMgr {
    */
   lockBooking(rawCtx, bookingInput) {
     const ctx = this.identityAccess.validateContext(rawCtx);
+    this.identityAccess.requireRole(
+      ctx,
+      ['Project Manager', 'Supervisor', 'Regional Engineering Lead'],
+      'lock a specialist booking'
+    );
     const { specialistId, slotStart, slotEnd } = bookingInput;
 
     let slot;
@@ -79,6 +84,15 @@ export class SpecialistSchedulerMgr {
     const spec = this.db.get('SELECT * FROM specialists WHERE specialistId = ?', [specialistId]);
     if (!spec) {
       throw new DomainError(`Specialist '${specialistId}' not found.`, 404, 'SPECIALIST_NOT_FOUND');
+    }
+
+    const specHr = this.enterpriseFeeds.fetchHRStatus(spec.globalUserId);
+    if (!specHr.isActive) {
+      throw new DomainError(
+        `BR1/BR7 HR Inactive: Specialist '${specialistId}' is inactive in HR (${specHr.employmentStatus}).`,
+        403,
+        'BR7_SPECIALIST_HR_INACTIVE'
+      );
     }
 
     // Check full-duration certification (BR7)
@@ -172,14 +186,35 @@ export class SpecialistSchedulerMgr {
    */
   replaceSpecialist(rawCtx, bookingId, newSpecialistId) {
     const ctx = this.identityAccess.validateContext(rawCtx);
+    this.identityAccess.requireRole(
+      ctx,
+      ['Project Manager', 'Supervisor', 'Regional Engineering Lead'],
+      'replace a booked specialist'
+    );
     const existingRow = this.db.get('SELECT * FROM bookings WHERE bookingId = ?', [bookingId]);
     if (!existingRow) {
       throw new DomainError(`Booking '${bookingId}' not found.`, 404, 'BOOKING_NOT_FOUND');
+    }
+    if (existingRow.projectId !== ctx.projectId) {
+      throw new DomainError(
+        `BR2 Tenant Isolation: Booking '${bookingId}' belongs to project '${existingRow.projectId}', not '${ctx.projectId}'.`,
+        403,
+        'BR2_CROSS_TENANT_ACCESS_DENIED'
+      );
     }
 
     const spec = this.db.get('SELECT * FROM specialists WHERE specialistId = ?', [newSpecialistId]);
     if (!spec) {
       throw new DomainError(`Specialist '${newSpecialistId}' not found.`, 404, 'SPECIALIST_NOT_FOUND');
+    }
+
+    const specHr = this.enterpriseFeeds.fetchHRStatus(spec.globalUserId);
+    if (!specHr.isActive) {
+      throw new DomainError(
+        `BR1/BR8 HR Inactive: Replacement specialist '${newSpecialistId}' is inactive in HR.`,
+        403,
+        'BR8_SPECIALIST_HR_INACTIVE'
+      );
     }
 
     const slot = new TimeSlot({ slotStart: existingRow.slotStart, slotEnd: existingRow.slotEnd });
@@ -237,10 +272,18 @@ export class SpecialistSchedulerMgr {
    * Client Representative approves (or re-approves after BR8 reset) a booking.
    */
   approveBookingByClient(rawCtx, bookingId) {
-    this.identityAccess.validateContext(rawCtx);
+    const ctx = this.identityAccess.validateContext(rawCtx);
+    this.identityAccess.requireRole(ctx, ['Client Representative'], 'approve a specialist booking');
     const existingRow = this.db.get('SELECT * FROM bookings WHERE bookingId = ?', [bookingId]);
     if (!existingRow) {
       throw new DomainError(`Booking '${bookingId}' not found.`, 404, 'BOOKING_NOT_FOUND');
+    }
+    if (existingRow.projectId !== ctx.projectId) {
+      throw new DomainError(
+        `BR2 Tenant Isolation: Booking '${bookingId}' belongs to project '${existingRow.projectId}', not '${ctx.projectId}'.`,
+        403,
+        'BR2_CROSS_TENANT_ACCESS_DENIED'
+      );
     }
 
     this.db.run('UPDATE bookings SET clientApproved = 1 WHERE bookingId = ?', [bookingId]);

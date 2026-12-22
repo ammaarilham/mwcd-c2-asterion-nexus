@@ -22,7 +22,7 @@ class DatabaseWrapper {
   }
 
   persist() {
-    if (this.inTransaction) return;
+    if (this.inTransaction || !this.filePath) return;
     const data = this.db.export();
     fs.writeFileSync(this.filePath, Buffer.from(data));
   }
@@ -34,36 +34,48 @@ class DatabaseWrapper {
 
   run(sql, params = []) {
     const stmt = this.db.prepare(sql);
-    stmt.bind(params);
-    stmt.step();
-    stmt.free();
-    this.persist();
-    return { changes: this.db.getRowsModified() };
+    try {
+      stmt.bind(params);
+      stmt.step();
+      return { changes: this.db.getRowsModified() };
+    } finally {
+      stmt.free();
+      this.persist();
+    }
   }
 
   get(sql, params = []) {
     const stmt = this.db.prepare(sql);
-    stmt.bind(params);
-    let row = undefined;
-    if (stmt.step()) {
-      row = stmt.getAsObject();
+    try {
+      stmt.bind(params);
+      let row = undefined;
+      if (stmt.step()) {
+        row = stmt.getAsObject();
+      }
+      return row;
+    } finally {
+      stmt.free();
     }
-    stmt.free();
-    return row;
   }
 
   all(sql, params = []) {
     const stmt = this.db.prepare(sql);
-    stmt.bind(params);
-    const rows = [];
-    while (stmt.step()) {
-      rows.push(stmt.getAsObject());
+    try {
+      stmt.bind(params);
+      const rows = [];
+      while (stmt.step()) {
+        rows.push(stmt.getAsObject());
+      }
+      return rows;
+    } finally {
+      stmt.free();
     }
-    stmt.free();
-    return rows;
   }
 
   transaction(fn) {
+    if (this.inTransaction) {
+      return fn();
+    }
     this.inTransaction = true;
     this.db.run('BEGIN TRANSACTION;');
     try {
@@ -73,28 +85,38 @@ class DatabaseWrapper {
       this.persist();
       return result;
     } catch (err) {
-      this.db.run('ROLLBACK;');
-      this.inTransaction = false;
+      try {
+        this.db.run('ROLLBACK;');
+      } catch {
+        // SQLite may have already rolled back on constraint error
+      }
       throw err;
+    } finally {
+      this.inTransaction = false;
     }
   }
 }
 
-export async function initDatabase() {
-  if (dbInstance) return dbInstance;
+export async function initDatabase({ inMemory = false, dbPath = DB_PATH } = {}) {
+  if (!inMemory && dbInstance) return dbInstance;
 
-  SQL = await initSqlJs();
+  if (!SQL) {
+    SQL = await initSqlJs();
+  }
   let sqlJsDb;
-  if (fs.existsSync(DB_PATH)) {
-    const fileBuffer = fs.readFileSync(DB_PATH);
+  if (!inMemory && dbPath && fs.existsSync(dbPath)) {
+    const fileBuffer = fs.readFileSync(dbPath);
     sqlJsDb = new SQL.Database(fileBuffer);
   } else {
     sqlJsDb = new SQL.Database();
   }
 
-  dbInstance = new DatabaseWrapper(sqlJsDb, DB_PATH);
-  createSchema(dbInstance);
-  return dbInstance;
+  const wrapper = new DatabaseWrapper(sqlJsDb, inMemory ? null : dbPath);
+  createSchema(wrapper);
+  if (!inMemory) {
+    dbInstance = wrapper;
+  }
+  return wrapper;
 }
 
 export function getDb() {
@@ -183,7 +205,8 @@ export function createSchema(db) {
       status TEXT NOT NULL,
       authorId TEXT NOT NULL,
       createdAt TEXT NOT NULL,
-      FOREIGN KEY (procedureId) REFERENCES procedures(procedureId)
+      FOREIGN KEY (procedureId) REFERENCES procedures(procedureId),
+      FOREIGN KEY (authorId) REFERENCES users(globalUserId)
     );
 
     CREATE TABLE IF NOT EXISTS procedure_sections (
@@ -205,7 +228,9 @@ export function createSchema(db) {
       reviewerId TEXT NOT NULL,
       approvedHash TEXT NOT NULL,
       reviewedAt TEXT NOT NULL,
-      FOREIGN KEY (versionId) REFERENCES procedure_versions(versionId)
+      UNIQUE (versionId, reviewerId),
+      FOREIGN KEY (versionId) REFERENCES procedure_versions(versionId),
+      FOREIGN KEY (reviewerId) REFERENCES users(globalUserId)
     );
 
     CREATE TABLE IF NOT EXISTS specialists (
@@ -234,7 +259,8 @@ export function createSchema(db) {
       slotEnd TEXT NOT NULL,
       clientApproved INTEGER NOT NULL DEFAULT 0,
       FOREIGN KEY (projectId) REFERENCES projects(projectId),
-      FOREIGN KEY (specialistId) REFERENCES specialists(specialistId)
+      FOREIGN KEY (specialistId) REFERENCES specialists(specialistId),
+      FOREIGN KEY (requestedByUserId) REFERENCES users(globalUserId)
     );
 
     CREATE TABLE IF NOT EXISTS inspection_records (
@@ -249,7 +275,8 @@ export function createSchema(db) {
       syncedAt TEXT NOT NULL,
       complianceAlert INTEGER NOT NULL DEFAULT 0,
       FOREIGN KEY (projectId) REFERENCES projects(projectId),
-      FOREIGN KEY (versionId) REFERENCES procedure_versions(versionId)
+      FOREIGN KEY (versionId) REFERENCES procedure_versions(versionId),
+      FOREIGN KEY (engineerId) REFERENCES users(globalUserId)
     );
 
     CREATE TABLE IF NOT EXISTS field_exceptions (

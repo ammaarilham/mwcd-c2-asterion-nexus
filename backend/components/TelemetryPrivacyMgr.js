@@ -20,16 +20,22 @@ export class TelemetryPrivacyMgr {
    *   section linkage to its parent baseline is >= 70%.
    */
   getRegionalKPIs(rawCtx, region = 'EMEA', minimumCohort = 5) {
-    this.identityAccess.validateContext(rawCtx);
+    const ctx = this.identityAccess.validateContext(rawCtx);
+    this.identityAccess.requireRole(
+      ctx,
+      ['Regional Director', 'Knowledge Steward', 'Project Manager'],
+      'view regional KPI telemetry'
+    );
 
-    const effectiveMinCohort = Math.max(5, Number(minimumCohort) || 5);
-    if (Number(minimumCohort) < 5) {
+    const minCohortNum = Number(minimumCohort);
+    if (!Number.isInteger(minCohortNum) || minCohortNum < 5) {
       throw new DomainError(
-        'BR10 Privacy Threshold: minimumCohort cannot be configured below k = 5.',
+        'BR10 Privacy Threshold: minimumCohort must be an integer >= 5 (k >= 5).',
         400,
         'BR10_INVALID_COHORT_THRESHOLD'
       );
     }
+    const effectiveMinCohort = minCohortNum;
 
     // Count distinct active engineers with inspection records in this region
     const cohortRows = this.db.all(

@@ -106,8 +106,24 @@ export class IdentityAccessMgr {
     return new ProjectContext({
       projectId: rawCtx.projectId,
       globalUserId: user.globalUserId,
-      role: rawCtx.role || user.role,
+      role: membership.assignedRole || user.role,
       clientCleared: clearance.isCleared,
     });
+  }
+
+  /**
+   * Enforce server-side role-based access control for privileged operations.
+   * @param {ProjectContext} ctx - Validated server-derived ProjectContext
+   * @param {string[]} allowedRoles
+   * @param {string} actionName
+   */
+  requireRole(ctx, allowedRoles, actionName) {
+    if (!ctx || !allowedRoles.includes(ctx.role)) {
+      throw new DomainError(
+        `RBAC Forbidden: Role '${ctx?.role || 'UNKNOWN'}' is not authorized to ${actionName}. Required: ${allowedRoles.join(', ')}.`,
+        403,
+        'RBAC_FORBIDDEN'
+      );
+    }
   }
 }

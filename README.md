@@ -39,6 +39,7 @@ asterion-nexus/
         ├── store/OfflineIndexedDBStore.js
         ├── services/apiClient.js
         └── components/
+            ├── MaterialInputs.jsx    # Material-style outlined floating-label inputs
             ├── KnowledgeHub.jsx      # UC01–UC06
             ├── SpecialistBooking.jsx # UC07–UC08
             ├── FieldInspection.jsx   # UC09–UC11
@@ -102,9 +103,9 @@ Vite proxies `/api/*` requests to `http://localhost:5000`.
 
 1. **BR1 (Identity Resolution):** In the top bar, select **Ammaar Ilham (`USR-001`)** and observe merged legacy IDs `[LON-101, ACQ-EU-09]`. Query `GET /api/identity/resolve/ACQ-EU-09` to verify canonical resolution.
 2. **BR2 (Tenant Isolation):** Switch Active Identity to **Soren Lindqvist (`USR-007`, External Partner)** and switch ProjectContext to **`PRJ-DEFENCE-99`**. Observe immediate `403 BR2_CLIENT_CLEARANCE_DENIED` across all tabs.
-3. **BR3 & BR4 (Immutability & Dual-Reviewer Hash Sign-Off):** Switch to `PRJ-THAMES-01` and **Dr. Elena Vance (`USR-002`, Author)**. In **Knowledge Hub**, click **Sign Off Hash** on `VER-100-V2` → blocked (`403 BR4_SELF_APPROVAL_BLOCKED`). Switch to **Marcus Chen (`USR-003`)** and sign off (`1/2`), then **Priya Nair (`USR-004`)** (`2/2`), then **Hannah Abbott (`USR-005`)** to **Publish Version**.
-4. **BR5 (Regional Variants & Single-Site Appendix):** Click **Create Regional Variant** on `VER-100-V1`, check *"Attempt to copy Single-Site Appendix"*, and submit → blocked (`403 BR5_SINGLE_SITE_APPENDIX`). Uncheck to create a valid regional variant.
+3. **BR3 & BR4 (Immutability & Dual-Reviewer Hash Sign-Off):** Switch to `PRJ-THAMES-01` and **Dr. Elena Vance (`USR-002`, Author)**. In **Knowledge**, click **Sign Off** on `VER-100-V2` → blocked (`403 BR4_SELF_APPROVAL_BLOCKED`). Switch to **Marcus Chen (`USR-003`)** and sign off (`1/2`), then **Priya Nair (`USR-004`)** (`2/2`), then **Hannah Abbott (`USR-005`)** to click **Publish**.
+4. **BR5 (Regional Variants & Single-Site Appendix):** Click **Regional Variant** on `VER-100-V1`, check *"Include Single-Site Appendix"*, and submit → blocked (`403 BR5_SINGLE_SITE_APPENDIX`). Uncheck to create a valid regional variant.
 5. **BR6 (Partner IP Withdrawal):** Click **Withdraw Partner IP** on `SEC-100-V1-3` (`ORG-NORDIC`). Historical `VER-100-V1` inspections remain intact, while new revisions/variants referencing it are blocked.
-6. **BR7 & BR8 (Atomic Booking & Replacement Re-Approval):** In **Scheduler**, click *Preset: Overlap Conflict* or *Preset: Mid-Assignment Cert Expiry* to trigger `409` rejections. Then click **Replace Specialist** on `BKG-001` → `clientApproved` resets to `false` until **Claire Sterling (`USR-010`)** re-approves.
-7. **BR9 (Offline Capture, Idempotent Sync & Dual-Record Reconciliation):** Cache `VER-100-V1` in **Knowledge Hub**, toggle **Offline Field Mode**, capture an inspection in **Field Sync** with **Client Sign**, toggle back **Online**, click **Sync Now**, then click **Simulate Duplicate Retry** (`DUPLICATE_IGNORED`). Attach a `ConsolidatedAmendment` to verify immutable findings.
-8. **BR10 (Privacy-Safe KPIs):** In **KPIs & Feeds**, view **EMEA ($k = 7$)** for full KPIs and $\ge 70\%$ reuse attribution, then switch to **APAC ($k = 3 < 5$)** to observe automatic privacy suppression.
+6. **BR7 & BR8 (Atomic Booking & Replacement Re-Approval):** In **Scheduler**, click *Overlap Test* or *Expiry Test* to trigger `409` rejections. Then click **Replace Specialist** on `BKG-001` → `clientApproved` resets to `false` until **Claire Sterling (`USR-010`)** clicks **Client Approve**.
+7. **BR9 (Offline Capture, Idempotent Sync & Dual-Record Reconciliation):** Click **Cache** on `VER-100-V1` in **Knowledge**, toggle **Offline** in the top bar, capture an inspection in **Field Sync** with **Sign**, toggle back **Online**, click **Sync Now**, then click **Retry Duplicate** (`DUPLICATE_IGNORED`). Click **+ Amendment** to append a `ConsolidatedAmendment` while keeping signed findings immutable.
+8. **BR10 (Privacy-Safe KPIs):** In **Telemetry**, view **EMEA (`k=7`)** for full KPIs and $\ge 70\%$ reuse attribution, then switch to **APAC (`k=3`)** to observe automatic privacy suppression.

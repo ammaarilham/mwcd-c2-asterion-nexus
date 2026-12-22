@@ -58,14 +58,27 @@ export class FieldSyncMgr {
    */
   syncOfflineRecord(rawCtx, rec) {
     const ctx = this.identityAccess.validateContext(rawCtx);
+    this.identityAccess.requireRole(
+      ctx,
+      ['Field Engineer', 'Specialist', 'Supervisor'],
+      'sync an offline field inspection record'
+    );
     const {
       versionId,
       idempotencyKey,
       findings,
       clientSignatureHash,
       exception = null,
-      engineerId = ctx.globalUserId,
     } = rec;
+
+    if (rec.engineerId && rec.engineerId !== ctx.globalUserId) {
+      throw new DomainError(
+        `BR9 Identity Integrity: Provided engineerId '${rec.engineerId}' does not match authenticated context '${ctx.globalUserId}'.`,
+        403,
+        'BR9_ENGINEER_MISMATCH'
+      );
+    }
+    const engineerId = ctx.globalUserId;
 
     if (!idempotencyKey) {
       throw new DomainError('BR9 Idempotency: idempotencyKey (UUID) is required.', 400, 'BR9_MISSING_IDEMPOTENCY_KEY');
@@ -135,16 +148,24 @@ export class FieldSyncMgr {
 
       // Attach optional Supervisor FieldException captured offline (UC10)
       if (exception && exception.rationale && exception.supervisorId) {
+        const supUser = this.identityAccess.resolveGlobalUser(exception.supervisorId);
+        if (supUser.role !== 'Supervisor') {
+          throw new DomainError(
+            `RBAC Forbidden: FieldException supervisorId '${exception.supervisorId}' does not hold the Supervisor role.`,
+            403,
+            'RBAC_INVALID_SUPERVISOR'
+          );
+        }
         this.db.run(
           `INSERT INTO field_exceptions (exceptionId, inspectionId, supervisorId, rationale, expiresAt, supervisorSignature)
            VALUES (?, ?, ?, ?, ?, ?)`,
           [
             `EXC-${uuidv4().slice(0, 6).toUpperCase()}`,
             inspectionId,
-            exception.supervisorId,
+            supUser.globalUserId,
             exception.rationale,
             exception.expiresAt || new Date(Date.now() + 7 * 86400000).toISOString(),
-            exception.supervisorSignature || `SUP-SIG-${exception.supervisorId}`,
+            exception.supervisorSignature || `SUP-SIG-${supUser.globalUserId}`,
           ]
         );
       }
@@ -185,11 +206,23 @@ export class FieldSyncMgr {
    */
   attachAmendment(rawCtx, inspectionId, notes) {
     const ctx = this.identityAccess.validateContext(rawCtx);
+    this.identityAccess.requireRole(
+      ctx,
+      ['Project Manager', 'Supervisor', 'Regional Engineering Lead', 'Knowledge Steward', 'Author'],
+      'attach a consolidated amendment'
+    );
     const insp = this.db.get('SELECT * FROM inspection_records WHERE inspectionId = ?', [
       inspectionId,
     ]);
     if (!insp) {
       throw new DomainError(`InspectionRecord '${inspectionId}' not found.`, 404, 'INSPECTION_NOT_FOUND');
+    }
+    if (insp.projectId !== ctx.projectId) {
+      throw new DomainError(
+        `BR2 Tenant Isolation: InspectionRecord '${inspectionId}' belongs to project '${insp.projectId}', not '${ctx.projectId}'.`,
+        403,
+        'BR2_CROSS_TENANT_ACCESS_DENIED'
+      );
     }
     if (!notes || !notes.trim()) {
       throw new DomainError('Amendment notes cannot be empty.', 400, 'EMPTY_AMENDMENT');
@@ -223,17 +256,32 @@ export class FieldSyncMgr {
    */
   grantFieldException(rawCtx, inspectionId, supervisorId, rationale, expiresAt) {
     const ctx = this.identityAccess.validateContext(rawCtx);
+    this.identityAccess.requireRole(ctx, ['Supervisor'], 'grant a field exception');
     const insp = this.db.get('SELECT * FROM inspection_records WHERE inspectionId = ?', [
       inspectionId,
     ]);
     if (!insp) {
       throw new DomainError(`InspectionRecord '${inspectionId}' not found.`, 404, 'INSPECTION_NOT_FOUND');
     }
+    if (insp.projectId !== ctx.projectId) {
+      throw new DomainError(
+        `BR2 Tenant Isolation: InspectionRecord '${inspectionId}' belongs to project '${insp.projectId}', not '${ctx.projectId}'.`,
+        403,
+        'BR2_CROSS_TENANT_ACCESS_DENIED'
+      );
+    }
     if (!rationale || !rationale.trim()) {
       throw new DomainError('FieldException requires a rationale.', 400, 'MISSING_RATIONALE');
     }
+    if (supervisorId && supervisorId !== ctx.globalUserId) {
+      throw new DomainError(
+        `Identity Integrity: Provided supervisorId '${supervisorId}' does not match authenticated context '${ctx.globalUserId}'.`,
+        403,
+        'RBAC_SUPERVISOR_MISMATCH'
+      );
+    }
 
-    const effSupervisor = supervisorId || ctx.globalUserId;
+    const effSupervisor = ctx.globalUserId;
     const exception = new FieldException({
       exceptionId: `EXC-${uuidv4().slice(0, 8).toUpperCase()}`,
       inspectionId,
@@ -272,6 +320,13 @@ export class FieldSyncMgr {
     ]);
     if (!inspRow) {
       throw new DomainError(`InspectionRecord '${inspectionId}' not found.`, 404, 'INSPECTION_NOT_FOUND');
+    }
+    if (inspRow.projectId !== ctx.projectId) {
+      throw new DomainError(
+        `BR2 Tenant Isolation: InspectionRecord '${inspectionId}' belongs to project '${inspRow.projectId}', not '${ctx.projectId}'.`,
+        403,
+        'BR2_CROSS_TENANT_ACCESS_DENIED'
+      );
     }
 
     const project = this.db.get('SELECT * FROM projects WHERE projectId = ?', [inspRow.projectId]);

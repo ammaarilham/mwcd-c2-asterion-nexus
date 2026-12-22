@@ -62,12 +62,17 @@ export class KnowledgeGovernanceMgr {
       const versions = versionRows
         .map((v) => this._hydrateVersion(v))
         .map((v) => {
-          // If External Partner on a restricted project, redact internal-only single-site appendices not for their project
-          if (org?.orgType === OrgType.EXTERNAL_PARTNER && project?.isRestricted) {
-            v.sections = v.sections.filter(
-              (s) => !s.isSingleSiteAppendix || s.allowedProjectId === ctx.projectId
-            );
-          }
+          // BR2/BR5: Single-site appendices are scoped to their allowedProjectId;
+          // External Partners on restricted projects also cannot view other sites' appendices.
+          v.sections = v.sections.filter((s) => {
+            if (s.isSingleSiteAppendix && s.allowedProjectId && s.allowedProjectId !== ctx.projectId) {
+              return false;
+            }
+            if (org?.orgType === OrgType.EXTERNAL_PARTNER && project?.isRestricted && s.isSingleSiteAppendix) {
+              return s.allowedProjectId === ctx.projectId;
+            }
+            return true;
+          });
           return v;
         });
       return { ...proc, versions };
@@ -80,6 +85,11 @@ export class KnowledgeGovernanceMgr {
    */
   submitRevision(rawCtx, rev) {
     const ctx = this.identityAccess.validateContext(rawCtx);
+    this.identityAccess.requireRole(
+      ctx,
+      ['Author', 'Regional Engineering Lead', 'Knowledge Steward'],
+      'submit a procedure revision'
+    );
     const { procedureId, sections, region = 'GLOBAL', parentVersionId = null } = rev;
 
     const proc = this.db.get('SELECT * FROM procedures WHERE procedureId = ?', [procedureId]);
@@ -177,11 +187,21 @@ export class KnowledgeGovernanceMgr {
 
   /**
    * BR4: Reviewer approves a version's contentHash.
-   * Blocks if reviewerId === version.authorId (conflict of interest).
+   * Derives reviewer identity strictly from server-validated ctx.globalUserId.
+   * Blocks self-approval (reviewer === authorId) and duplicate approvals.
    */
   approveHash(rawCtx, versionId, reviewerId, hash) {
     const ctx = this.identityAccess.validateContext(rawCtx);
-    const effectiveReviewerId = reviewerId || ctx.globalUserId;
+    this.identityAccess.requireRole(ctx, ['Reviewer'], 'approve a procedure version hash');
+
+    if (reviewerId && reviewerId !== ctx.globalUserId) {
+      throw new DomainError(
+        `BR4 Identity Integrity: Provided reviewerId '${reviewerId}' does not match authenticated context '${ctx.globalUserId}'.`,
+        403,
+        'BR4_REVIEWER_MISMATCH'
+      );
+    }
+    const effectiveReviewerId = ctx.globalUserId;
 
     const version = this.db.get('SELECT * FROM procedure_versions WHERE versionId = ?', [versionId]);
     if (!version) {
@@ -215,11 +235,15 @@ export class KnowledgeGovernanceMgr {
     }
 
     const existing = this.db.get(
-      'SELECT * FROM review_sign_offs WHERE versionId = ? AND reviewerId = ? AND approvedHash = ?',
-      [versionId, effectiveReviewerId, expectedHash]
+      'SELECT * FROM review_sign_offs WHERE versionId = ? AND reviewerId = ?',
+      [versionId, effectiveReviewerId]
     );
     if (existing) {
-      return this._hydrateVersion(version);
+      throw new DomainError(
+        `BR4 Duplicate Approval: Reviewer '${effectiveReviewerId}' has already signed off on '${versionId}'.`,
+        409,
+        'BR4_DUPLICATE_APPROVAL'
+      );
     }
 
     const signOffId = `SIG-${uuidv4().slice(0, 8).toUpperCase()}`;
@@ -248,8 +272,9 @@ export class KnowledgeGovernanceMgr {
    * Requires >= 2 independent reviewers (reviewer1 !== reviewer2) whose approvedHash
    * matches current contentHash.
    */
-  publishVersion(rawCtx, versionId, stewardId) {
+  publishVersion(rawCtx, versionId) {
     const ctx = this.identityAccess.validateContext(rawCtx);
+    this.identityAccess.requireRole(ctx, ['Knowledge Steward'], 'publish a procedure version');
     const version = this.db.get('SELECT * FROM procedure_versions WHERE versionId = ?', [versionId]);
     if (!version) {
       throw new DomainError(`ProcedureVersion '${versionId}' not found.`, 404, 'VERSION_NOT_FOUND');
@@ -290,7 +315,7 @@ export class KnowledgeGovernanceMgr {
     });
 
     return {
-      publishedBy: stewardId || ctx.globalUserId,
+      publishedBy: ctx.globalUserId,
       version: this._hydrateVersion(
         this.db.get('SELECT * FROM procedure_versions WHERE versionId = ?', [versionId])
       ),
@@ -303,6 +328,11 @@ export class KnowledgeGovernanceMgr {
    */
   createRegionalVariant(rawCtx, parentVersionId, region, adaptedSections) {
     const ctx = this.identityAccess.validateContext(rawCtx);
+    this.identityAccess.requireRole(
+      ctx,
+      ['Regional Engineering Lead', 'Knowledge Steward'],
+      'create a regional procedure variant'
+    );
     const parent = this._hydrateVersion(
       this.db.get('SELECT * FROM procedure_versions WHERE versionId = ?', [parentVersionId])
     );
@@ -357,9 +387,23 @@ export class KnowledgeGovernanceMgr {
    */
   withdrawPartnerIP(rawCtx, sectionId, orgId) {
     const ctx = this.identityAccess.validateContext(rawCtx);
+    this.identityAccess.requireRole(
+      ctx,
+      ['External Partner', 'Knowledge Steward'],
+      'withdraw partner IP'
+    );
+    const caller = this.identityAccess.resolveGlobalUser(ctx.globalUserId);
     const section = this.db.get('SELECT * FROM procedure_sections WHERE sectionId = ?', [sectionId]);
     if (!section) {
       throw new DomainError(`ProcedureSection '${sectionId}' not found.`, 404, 'SECTION_NOT_FOUND');
+    }
+
+    if (ctx.role === 'External Partner' && caller.orgId !== section.ownerOrgId) {
+      throw new DomainError(
+        `BR6 IP Withdrawal: External Partner '${caller.orgId}' does not own section '${sectionId}'.`,
+        403,
+        'BR6_ORG_MISMATCH'
+      );
     }
 
     if (orgId && section.ownerOrgId !== orgId) {
