@@ -113,7 +113,23 @@ Vite proxies `/api/*` requests to `http://localhost:5000`.
 
 ---
 
-## 5. Security & Architecture Limitations (Demo vs Production)
+## 5. Testing, Deployment & Known Limitations
 
-- **Simulated Authentication:** `globalUserId` is currently read from client-supplied `x-global-user-id` / `ProjectContext` headers (`backend/routes/identityRoutes.js`) to support the interactive role/identity switcher in the coursework UI. While `IdentityAccessMgr.validateContext()` ignores client-supplied `role` and derives roles/clearances from SQLite, **genuine cryptographic authentication (e.g., signed JWT or OIDC/OAuth2 middleware) is required before any production use**.
-- **Single-Process SQLite (`sql.js`):** The backend uses `sql.js` (in-memory SQLite persisted to disk) for zero-native-build portability. It supports atomic synchronous transactions within a **single Node.js process**, but does **not** support multiple server processes or concurrent multi-node writers against the same `.sqlite` file. Production multi-instance deployments should use PostgreSQL.
+### Automated Testing
+```bash
+cd backend
+npm test
+```
+Runs unit and REST API integration tests (`tests/businessRules.test.js`) against an isolated in-memory SQLite instance.
+
+### Environment Variables
+See `backend/.env.example` and `frontend/.env.example`:
+- `PORT` (default `5000`), `NODE_ENV` (`development` | `production`)
+- `CORS_ORIGIN` (comma-separated allowed origins; defaults to `http://localhost:5173`)
+- `ASTERION_AUTH_SECRET` (**required** in `production` for HMAC supervisor tokens; ephemeral random secret in dev/test)
+- `DB_PATH` (optional path for persistent SQLite file)
+- `VITE_API_BASE` (frontend API base URL; defaults to `/api`)
+
+### Security & Architecture Limitations (Demo vs Production)
+- **Simulated Authentication:** `globalUserId` is currently read from client-supplied `x-global-user-id` / `ProjectContext` headers (`backend/routes/identityRoutes.js`) to support the interactive role/identity switcher in the coursework UI. While `IdentityAccessMgr.validateContext()` ignores client-supplied `role` and derives roles/clearances from SQLite, **genuine cryptographic authentication (e.g., signed JWT or OIDC/OAuth2 middleware) is required before any production use**. HMAC supervisor tokens verify token integrity from the server issuer, not independent user authentication.
+- **Single-Process SQLite (`sql.js`):** The backend uses `sql.js` (in-memory SQLite persisted to disk) for zero-native-build portability. It supports atomic synchronous transactions within a **single Node.js process**, but does **not** support multiple server processes or concurrent multi-node writers against the same `.sqlite` file. Production multi-instance deployments should migrate to PostgreSQL.

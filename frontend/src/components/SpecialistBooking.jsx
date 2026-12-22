@@ -204,6 +204,11 @@ export default function SpecialistBooking({ context, isOffline, onNotify }) {
 
       {/* Bookings List */}
       <div className="space-y-2.5">
+        {bookings.length === 0 && !errorBanner && (
+          <div className="bg-white border border-zinc-200 rounded-xl p-5 text-center text-xs text-zinc-500">
+            No specialist bookings for this project.
+          </div>
+        )}
         {bookings.map((b) => (
           <div
             key={b.bookingId}

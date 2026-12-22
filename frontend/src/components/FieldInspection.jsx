@@ -30,6 +30,7 @@ export default function FieldInspection({ context, isOffline, onNotify, onQueueC
     'Tidal current exceeded 2.5 knots; temporary 48h window extension granted.'
   );
   const [excSupervisorId, setExcSupervisorId] = useState('USR-009');
+  const [excAuthToken, setExcAuthToken] = useState(null);
 
   const [amendInspId, setAmendInspId] = useState(null);
   const [amendNotes, setAmendNotes] = useState('');
@@ -88,7 +89,7 @@ export default function FieldInspection({ context, isOffline, onNotify, onQueueC
       clientSignatureHash: clientSigHash,
       simulateSuspendedCheck: true,
       exception: includeException
-        ? {
+        ? excAuthToken || {
             supervisorId: excSupervisorId,
             rationale: excRationale,
             expiresAt: new Date(Date.now() + 48 * 3600 * 1000).toISOString(),
@@ -275,20 +276,58 @@ export default function FieldInspection({ context, isOffline, onNotify, onQueueC
             Supervisor Field Exception
           </label>
           {includeException && (
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-              <FloatingInput
-                id="exc-sup"
-                label="Supervisor ID"
-                value={excSupervisorId}
-                onChange={(e) => setExcSupervisorId(e.target.value)}
-              />
-              <FloatingInput
-                id="exc-rat"
-                label="Exception Rationale"
-                value={excRationale}
-                onChange={(e) => setExcRationale(e.target.value)}
-                className="sm:col-span-2"
-              />
+            <div className="space-y-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <FloatingInput
+                  id="exc-sup"
+                  label="Supervisor ID"
+                  value={excSupervisorId}
+                  onChange={(e) => {
+                    setExcSupervisorId(e.target.value);
+                    setExcAuthToken(null);
+                  }}
+                />
+                <FloatingInput
+                  id="exc-rat"
+                  label="Exception Rationale"
+                  value={excRationale}
+                  onChange={(e) => {
+                    setExcRationale(e.target.value);
+                    setExcAuthToken(null);
+                  }}
+                  className="sm:col-span-2"
+                />
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setErrorBanner(null);
+                    try {
+                      const res = await apiRequest('/field-sync/supervisor-auth', {
+                        method: 'POST',
+                        context,
+                        body: {
+                          rationale: excRationale,
+                          expiresAt: new Date(Date.now() + 48 * 3600 * 1000).toISOString(),
+                        },
+                      });
+                      setExcAuthToken(res.authToken);
+                      onNotify(`Supervisor token issued (${res.authToken.authId}).`, 'success');
+                    } catch (err) {
+                      setErrorBanner({ code: err.code, message: err.message });
+                    }
+                  }}
+                  className="px-2.5 py-1 border border-zinc-300 hover:border-zinc-900 rounded-lg text-[11px] font-medium text-zinc-800 transition"
+                >
+                  Issue Supervisor Token
+                </button>
+                {excAuthToken && (
+                  <span className="text-[11px] font-mono text-zinc-600">
+                    Token: {excAuthToken.authId}
+                  </span>
+                )}
+              </div>
             </div>
           )}
         </div>
@@ -321,6 +360,11 @@ export default function FieldInspection({ context, isOffline, onNotify, onQueueC
 
       {/* Committed Records */}
       <div className="space-y-2.5">
+        {inspections.length === 0 && !errorBanner && (
+          <div className="bg-white border border-zinc-200 rounded-xl p-5 text-center text-xs text-zinc-500">
+            No committed inspection records for this project.
+          </div>
+        )}
         {inspections.map((insp) => (
           <div
             key={insp.inspectionId}

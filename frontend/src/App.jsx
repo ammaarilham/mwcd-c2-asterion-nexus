@@ -32,7 +32,9 @@ export default function App() {
   });
   const [selectedUserId, setSelectedUserId] = useState('USR-001');
   const [selectedProjectId, setSelectedProjectId] = useState('PRJ-THAMES-01');
-  const [isOffline, setIsOffline] = useState(false);
+  const [isOffline, setIsOffline] = useState(
+    typeof navigator !== 'undefined' ? navigator.onLine === false : false
+  );
   const [pendingCount, setPendingCount] = useState(0);
   const [toast, setToast] = useState(null);
 
@@ -60,6 +62,24 @@ export default function App() {
   useEffect(() => {
     loadBootstrap();
     refreshQueueCount();
+
+    const handleOnline = () => {
+      setIsOffline(false);
+      setSimulatedOffline(false);
+      notify('Network reconnected — ready to sync queued records.', 'success');
+    };
+    const handleOffline = () => {
+      setIsOffline(true);
+      setSimulatedOffline(true);
+      notify('Network disconnected — switched to Offline mode.', 'warning');
+    };
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
   }, []);
 
   const toggleOffline = () => {

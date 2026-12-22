@@ -25,6 +25,7 @@ export function resetAndSeed(db) {
   db.transaction(() => {
     // Clear in reverse FK order
     db.exec(`
+      DELETE FROM used_supervisor_auths;
       DELETE FROM pending_office_notes;
       DELETE FROM consolidated_amendments;
       DELETE FROM field_exceptions;

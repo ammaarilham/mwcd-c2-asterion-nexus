@@ -8,7 +8,18 @@ import {
 } from '../domain/coreTypes.js';
 import { DomainError } from './EnterpriseIntegrationAdapter.js';
 
-const SERVER_AUTH_SECRET = process.env.ASTERION_AUTH_SECRET || 'asterion-nexus-dev-hmac-secret';
+function resolveAuthSecret() {
+  if (process.env.ASTERION_AUTH_SECRET) {
+    return process.env.ASTERION_AUTH_SECRET;
+  }
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('FATAL: ASTERION_AUTH_SECRET environment variable must be set in production.');
+  }
+  // Ephemeral per-process random secret for local dev/test (never a static fallback)
+  return crypto.randomBytes(32).toString('hex');
+}
+
+const SERVER_AUTH_SECRET = resolveAuthSecret();
 
 /**
  * <<BusinessComponent>> FieldSyncMgr
@@ -23,13 +34,15 @@ export class FieldSyncMgr {
     this.enterpriseFeeds = enterpriseFeeds;
   }
 
-  _signSupervisorAuth({ supervisorId, projectId, rationale, expiresAt }) {
-    const payload = `${supervisorId}::${projectId}::${rationale}::${expiresAt}`;
+  _signSupervisorAuth({ authId, supervisorId, projectId, rationale, expiresAt }) {
+    const payload = `${authId}::${supervisorId}::${projectId}::${rationale}::${expiresAt}`;
     return crypto.createHmac('sha256', SERVER_AUTH_SECRET).update(payload).digest('hex');
   }
 
   /**
-   * Issues an independently authenticated Supervisor authorization token for an offline FieldException.
+   * Issues an independently authorized Supervisor token for an offline FieldException.
+   * Note: HMAC verifies token integrity from this server issuer; in production,
+   * the Supervisor's identity must first be established via genuine authentication.
    */
   issueSupervisorAuthToken(rawSupCtx, { rationale, expiresAt }) {
     const supCtx = this.identityAccess.validateContext(rawSupCtx);
@@ -39,13 +52,21 @@ export class FieldSyncMgr {
     }
     const cleanRationale = rationale.trim();
     const cleanExpiresAt = expiresAt || new Date(Date.now() + 7 * 86400000).toISOString();
+    const expMs = Date.parse(cleanExpiresAt);
+    if (Number.isNaN(expMs) || expMs <= Date.now()) {
+      throw new DomainError('FieldException expiresAt must be a valid future ISO timestamp.', 400, 'INVALID_EXPIRES_AT');
+    }
+
+    const authId = `AUTH-${uuidv4().slice(0, 8).toUpperCase()}`;
     const supervisorSignature = this._signSupervisorAuth({
+      authId,
       supervisorId: supCtx.globalUserId,
       projectId: supCtx.projectId,
       rationale: cleanRationale,
       expiresAt: cleanExpiresAt,
     });
     return {
+      authId,
       supervisorId: supCtx.globalUserId,
       projectId: supCtx.projectId,
       rationale: cleanRationale,
@@ -187,13 +208,25 @@ export class FieldSyncMgr {
         }
         const cleanRationale = exception.rationale.trim();
         const cleanExpiresAt = exception.expiresAt || new Date(Date.now() + 7 * 86400000).toISOString();
+        const expMs = Date.parse(cleanExpiresAt);
+        if (Number.isNaN(expMs) || expMs <= Date.now()) {
+          throw new DomainError(
+            'RBAC Forbidden: Supervisor FieldException authorization has expired.',
+            403,
+            'RBAC_SUPERVISOR_AUTH_EXPIRED'
+          );
+        }
+
         let authorizedSupervisorId;
         let verifiedSignature;
+        let authIdToConsume = null;
 
         if (ctx.role === 'Supervisor' && (!exception.supervisorId || exception.supervisorId === ctx.globalUserId)) {
           // Authenticated Supervisor is submitting directly
           authorizedSupervisorId = ctx.globalUserId;
+          authIdToConsume = `AUTH-${uuidv4().slice(0, 8).toUpperCase()}`;
           verifiedSignature = this._signSupervisorAuth({
+            authId: authIdToConsume,
             supervisorId: authorizedSupervisorId,
             projectId: ctx.projectId,
             rationale: cleanRationale,
@@ -201,14 +234,28 @@ export class FieldSyncMgr {
           });
         } else {
           // Non-supervisor (e.g. Field Engineer) cannot self-claim supervisor approval;
-          // must supply a valid HMAC-signed authorization from an independently authenticated Supervisor.
-          if (!exception.supervisorId || !exception.supervisorSignature) {
+          // must supply a valid, unexpired, unconsumed HMAC-signed authorization token.
+          if (!exception.authId || !exception.supervisorId || !exception.supervisorSignature) {
             throw new DomainError(
-              'RBAC Forbidden: Embedded FieldException requires an independently authenticated Supervisor authorization signature.',
+              'RBAC Forbidden: Embedded FieldException requires an independently authorized Supervisor token (authId, supervisorId, supervisorSignature).',
               403,
               'RBAC_SUPERVISOR_AUTH_REQUIRED'
             );
           }
+
+          // Replay prevention: ensure authId has not already been consumed by another inspection
+          const alreadyUsed = this.db.get(
+            'SELECT authId FROM used_supervisor_auths WHERE authId = ?',
+            [exception.authId]
+          );
+          if (alreadyUsed) {
+            throw new DomainError(
+              `RBAC Conflict: Supervisor authorization '${exception.authId}' has already been consumed.`,
+              409,
+              'RBAC_SUPERVISOR_AUTH_REPLAYED'
+            );
+          }
+
           const supCtx = this.identityAccess.validateContext({
             projectId: ctx.projectId,
             globalUserId: exception.supervisorId,
@@ -216,6 +263,7 @@ export class FieldSyncMgr {
           this.identityAccess.requireRole(supCtx, ['Supervisor'], 'authorize a field exception');
 
           const expectedSig = this._signSupervisorAuth({
+            authId: exception.authId,
             supervisorId: supCtx.globalUserId,
             projectId: ctx.projectId,
             rationale: cleanRationale,
@@ -235,6 +283,7 @@ export class FieldSyncMgr {
           }
           authorizedSupervisorId = supCtx.globalUserId;
           verifiedSignature = expectedSig;
+          authIdToConsume = exception.authId;
         }
 
         this.db.run(
@@ -248,6 +297,11 @@ export class FieldSyncMgr {
             cleanExpiresAt,
             verifiedSignature,
           ]
+        );
+
+        this.db.run(
+          'INSERT INTO used_supervisor_auths (authId, inspectionId, usedAt) VALUES (?, ?, ?)',
+          [authIdToConsume, inspectionId, syncedAt]
         );
       }
 

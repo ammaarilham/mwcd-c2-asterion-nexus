@@ -185,6 +185,13 @@ export default function KnowledgeHub({ context, isOffline, onNotify, onCacheUpda
   };
 
   const handleWithdrawIP = async (section) => {
+    if (
+      !window.confirm(
+        `Withdraw Partner IP for "${section.heading}"? Future revisions and variants will block its reuse.`
+      )
+    ) {
+      return;
+    }
     setErrorBanner(null);
     try {
       await apiRequest(`/knowledge/sections/${section.sectionId}/withdraw-ip`, {
@@ -234,6 +241,12 @@ export default function KnowledgeHub({ context, isOffline, onNotify, onCacheUpda
       )}
 
       {loading && <div className="text-xs text-zinc-400 py-6 text-center">Loading...</div>}
+
+      {!loading && procedures.length === 0 && !errorBanner && (
+        <div className="bg-white border border-zinc-200 rounded-xl p-6 text-center text-xs text-zinc-500">
+          No procedures match your search criteria.
+        </div>
+      )}
 
       <div className="space-y-4">
         {procedures.map((proc) => (

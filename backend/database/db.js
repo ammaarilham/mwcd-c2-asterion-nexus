@@ -5,7 +5,7 @@ import { fileURLToPath } from 'url';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const DB_PATH = path.join(__dirname, 'asterion_nexus.sqlite');
+const DB_PATH = process.env.DB_PATH || path.join(__dirname, 'asterion_nexus.sqlite');
 
 let SQL = null;
 let dbInstance = null;
@@ -317,5 +317,19 @@ export function createSchema(db) {
       consumed INTEGER NOT NULL DEFAULT 0,
       createdAt TEXT NOT NULL
     );
+
+    -- One-time consumed Supervisor HMAC authorizations (replay prevention)
+    CREATE TABLE IF NOT EXISTS used_supervisor_auths (
+      authId TEXT PRIMARY KEY,
+      inspectionId TEXT NOT NULL,
+      usedAt TEXT NOT NULL,
+      FOREIGN KEY (inspectionId) REFERENCES inspection_records(inspectionId)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_proc_versions_proc_region ON procedure_versions(procedureId, region);
+    CREATE INDEX IF NOT EXISTS idx_proc_sections_version ON procedure_sections(versionId);
+    CREATE INDEX IF NOT EXISTS idx_bookings_spec ON bookings(specialistId);
+    CREATE INDEX IF NOT EXISTS idx_bookings_proj ON bookings(projectId);
+    CREATE INDEX IF NOT EXISTS idx_inspections_proj_ver ON inspection_records(projectId, versionId);
   `);
 }

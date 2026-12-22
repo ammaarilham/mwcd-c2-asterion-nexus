@@ -58,6 +58,9 @@ export default function RegionalKpis({
   };
 
   const handleResetDemo = async () => {
+    if (!window.confirm('Reset the SQLite database to the initial demo seed state?')) {
+      return;
+    }
     try {
       await apiRequest('/system/reset-demo', { method: 'POST' });
       onNotify('Demo state reset.', 'success');
